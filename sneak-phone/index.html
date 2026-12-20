@@ -157,7 +157,7 @@ p{font-size:16px;line-height:1.5;margin:0 0 14px}
   <p id="inGoal"></p>
   <div class="guide">
     <div><span>왼쪽 화면</span><span>드래그해서 이동. 버튼 없이 움직이면 뛰기라서 발소리가 나요</span></div>
-    <div><span>오른쪽 화면</span><span>좌우로 스와이프해서 방향 돌리기</span></div>
+    <div><span>오른쪽 화면</span><span>스와이프해서 시점 돌리기 (좌우 · 위아래)</span></div>
     <div><span>걷기 · 엎드리기</span><span>한 번 누르면 켜지고, 다시 누르면 꺼져요</span></div>
     <div><span>잡기</span><span>길게 눌러 게이지를 채우고, 떼면 조준선 쪽으로 손을 뻗어요</span></div>
     <div><span>다이빙</span><span>잡기를 뗀 뒤 0.5초 안에 점프</span></div>
@@ -320,7 +320,7 @@ function pose(ch,mode,t,moving,y,reachLen){
   else if(mode==='kneel'){p.position.y=-.4;u.legL.rotation.z=1.45;u.legR.rotation.z=-1.45}
   else{p.position.y=y;u.legL.rotation.z=sw;u.legR.rotation.z=-sw;u.armL.rotation.z=-sw;u.armR.rotation.z=sw;if(mode==='chase'){u.armL.rotation.z=u.armR.rotation.z=1.3}}
   u.reach.visible=reachLen>0;
-  if(reachLen>0){u.rm.scale.x=reachLen;u.rm.position.x=reachLen/2;u.hand.position.x=reachLen;u.reach.rotation.z=(mode==='prone'||mode==='dive')?Math.PI/2:0}
+  if(reachLen>0){u.rm.scale.x=reachLen;u.rm.position.x=reachLen/2;u.hand.position.x=reachLen;u.reach.rotation.z=(mode==='prone'||mode==='dive')?Math.PI/2:-(ch.userData.pitch||0)}
 }
 
 /* ================= game state ================= */
@@ -332,7 +332,7 @@ const hasAll=()=>need().every(k=>items.find(i=>i.k===k).state==='pocket');
 
 function newGame(s){
   G.stage=s;G.t=0;ev={};
-  P={x:3,z:3,y:0,vy:0,yaw:0,stance:'run',act:null,actT:0,dive:null,grab:null,rel:null,moving:false,inMaster:0};
+  P={x:3,z:3,y:0,vy:0,yaw:0,pitch:.25,stance:'run',act:null,actT:0,dive:null,grab:null,rel:null,moving:false,inMaster:0};
   PA={st:'sleep',t:0,x:30,z:4,yaw:Math.PI,prone:false,aT:0,ring:0};
   items=s===1?[{k:'phone',x:35.5,y:.02,z:-.5,m:phoneM,ring:phoneRing,state:'idle'}]
     :[{k:'phone',x:33,y:.8,z:3,m:phoneM,ring:phoneRing,state:'idle'},{k:'charger',x:33,y:.8,z:5,m:chargerM,ring:chargerRing,state:'idle'}];
@@ -352,19 +352,19 @@ function newGame(s){
 
 /* ================= input ================= */
 const inp={jx:0,jy:0,k:{}};
-let joyId=null,joyO=null,lookId=null,lookX=0;
+let joyId=null,joyO=null,lookId=null,lookX=0,lookY=0;
 const cv=$('cv'),joy=$('joy'),knob=$('knob');
 cv.addEventListener('pointerdown',e=>{
   e.preventDefault();au();
   if(G.mode!=='play')return;
   if(e.clientX<innerWidth*.45&&joyId===null){joyId=e.pointerId;joyO={x:e.clientX,y:e.clientY};joy.style.left=e.clientX+'px';joy.style.top=e.clientY+'px';joy.style.display='block';$('joyHint').style.display='none'}
-  else if(lookId===null){lookId=e.pointerId;lookX=e.clientX}
+  else if(lookId===null){lookId=e.pointerId;lookX=e.clientX;lookY=e.clientY}
   try{cv.setPointerCapture(e.pointerId)}catch(_){}
 });
 cv.addEventListener('pointermove',e=>{
   if(e.pointerId===joyId){let dx=e.clientX-joyO.x,dy=e.clientY-joyO.y;const d=Math.hypot(dx,dy),m=56;if(d>m){dx*=m/d;dy*=m/d}
     inp.jx=dx/m;inp.jy=dy/m;knob.style.transform=`translate(${dx}px,${dy}px)`}
-  else if(e.pointerId===lookId&&P){P.yaw+=(e.clientX-lookX)*.0068;lookX=e.clientX}
+  else if(e.pointerId===lookId&&P){P.yaw+=(e.clientX-lookX)*.0068;P.pitch=Math.max(-.45,Math.min(1.15,P.pitch+(e.clientY-lookY)*.0055));lookX=e.clientX;lookY=e.clientY}
 });
 const rel=e=>{if(e.pointerId===joyId){joyId=null;inp.jx=inp.jy=0;joy.style.display='none';knob.style.transform=''}if(e.pointerId===lookId)lookId=null};
 cv.addEventListener('pointerup',rel);cv.addEventListener('pointercancel',rel);
@@ -428,7 +428,7 @@ function update(dt){
   // input vector
   let mx=inp.jx+(inp.k.KeyD||inp.k.ArrowRight?1:0)-(inp.k.KeyA||inp.k.ArrowLeft?1:0);
   let my=-inp.jy+(inp.k.KeyW||inp.k.ArrowUp?1:0)-(inp.k.KeyS||inp.k.ArrowDown?1:0);
-  if(inp.k.KeyQ)P.yaw-=2.4*dt;if(inp.k.KeyE)P.yaw+=2.4*dt;
+  if(inp.k.KeyQ)P.yaw-=2.4*dt;if(inp.k.KeyE)P.yaw+=2.4*dt;if(inp.k.KeyZ)P.pitch=Math.min(1.15,P.pitch+1.5*dt);if(inp.k.KeyX)P.pitch=Math.max(-.45,P.pitch-1.5*dt);
   let mag=Math.hypot(mx,my);if(mag>1){mx/=mag;my/=mag;mag=1}
   if(P.act==='kneel'||P.act==='dive')mag=0;
   const spd=P.stance==='prone'?CRAWL:P.stance==='walk'?WALK:RUN;
@@ -445,7 +445,7 @@ function update(dt){
   if(g){if(g.ph==='charge')g.g=Math.min(1,g.g+dt/1.4);
     else if(g.ph==='ext'){g.t+=dt;g.len=g.reach*Math.min(1,g.t/g.dur);const ff=fwd();
       for(const it of items)if(it.state==='idle'){const dx=it.x-P.x,dz=it.z-P.z,al=dx*ff.x+dz*ff.z,pe=Math.abs(dx*ff.z-dz*ff.x);
-        if(al>0&&al<=g.len+.12&&pe<.45){g.got=it;it.state='held';it.ring.visible=false;touchItem(it,g.g);break}}
+        if(al>-.1&&al<=g.len+.15&&pe<.55){g.got=it;it.state='held';it.ring.visible=false;touchItem(it,g.g);break}}
       if(g.got||g.t>=g.dur){g.ph='ret';g.rl=Math.max(g.len,.01)}}
     else{g.len-=dt*Math.max(3,g.rl/.3);
       if(g.got){const ff=fwd(),L=Math.max(0,g.len);g.got.m.position.set(P.x+ff.x*L,(P.stance==='prone'?.3:1.15)+P.y,P.z+ff.z*L)}
@@ -564,7 +564,7 @@ function frame(now){
   if(inGame&&P){
     const mode=P.act==='dive'?'dive':P.act==='kneel'?'kneel':P.stance;
     hero.visible=true;hero.position.set(P.x,0,P.z);hero.rotation.y=-P.yaw;
-    pose(hero,mode,t,P.moving,mode==='dive'?P.y:P.y,P.grab&&P.grab.ph!=='charge'?Math.max(0,P.grab.len):0);
+    hero.userData.pitch=Math.max(-.3,Math.min(.9,P.pitch+.15));pose(hero,mode,t,P.moving,mode==='dive'?P.y:P.y,P.grab&&P.grab.ph!=='charge'?Math.max(0,P.grab.len):0);
     if(dad.visible){dad.position.set(PA.x,0,PA.z);dad.rotation.y=-PA.yaw;pose(dad,G.mode==='struggle'?'chase':'chase',t,G.mode!=='struggle',0,0)}
     const awake=PA.st!=='sleep';
     [headA,headB].forEach((h,i)=>{h.position.y=awake?.95:.8;h.rotation.y=awake?Math.sin(t*2.6+i)*.9:0;h.userData.eyes.visible=awake;h.userData.shut.visible=!awake});
@@ -577,11 +577,13 @@ function frame(now){
     if(G.mode==='struggle'){myDoor.rotation.y=-Math.max(0,Math.min(1,strug?strug.c:0))*Math.PI/2*.95;
       camWant.set(2.4,1.7,3.4);cam.position.lerp(camWant,.2);cam.lookAt(6,1.1,3)}
     else{
-      const f=fwd(),low=P.stance==='prone'||P.act==='dive',dd=low?2.4:3.2,hh=low?1.15:2.05;
-      const sx=-f.z*.75,sz=f.x*.75;head.set(P.x+sx*.5,low?.6:1.45,P.z+sz*.5);camWant.set(P.x-f.x*dd+sx,hh+P.y*.5,P.z-f.z*dd+sz);
+      const f=fwd(),low=P.stance==='prone'||P.act==='dive',dd=low?2.4:3.2,cp=Math.cos(P.pitch),sp=Math.sin(P.pitch);
+      const sx=-f.z*.75,sz=f.x*.75,dx=f.x*cp,dy=-sp,dz=f.z*cp,base=(low?.75:1.75)+P.y*.5;
+      head.set(P.x+sx*.5,low?.6:1.45,P.z+sz*.5);
+      camWant.set(P.x+sx-dx*dd,Math.max(.2,base-dy*dd),P.z+sz-dz*dd);
       const dir=camWant.clone().sub(head),len=dir.length();dir.normalize();ray.set(head,dir);ray.far=len;
       const hit=ray.intersectObjects(walls)[0];if(hit)camWant.copy(head).addScaledVector(dir,Math.max(.3,hit.distance-.2));
-      cam.position.lerp(camWant,1-Math.exp(-dt*14));cam.lookAt(P.x+f.x*4+sx,.75+P.y*.3,P.z+f.z*4+sz)}
+      cam.position.lerp(camWant,1-Math.exp(-dt*14));cam.lookAt(cam.position.x+dx*4,cam.position.y+dy*4,cam.position.z+dz*4)}
     if(G.mode==='play')hud();
   }else{
     hero.visible=dad.visible=false;lasers.visible=false;tint.visible=false;
