@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>별똥별 줍기</title>
+<meta name="claude:search" content="A one-thumb touch game for phones: drag anywhere to slide a little moon creature with a basket across a night sky, catching falling stars and dodging meteors. Combos multiply the score, hearts sometimes fall to heal, and the pace rises over time. An arcade catcher / dodge game in deep indigo with gold stars.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d0b2e;--ink:#fff6dc;--gold:#ffd23f;--pink:#ff5c8a}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;overscroll-behavior:none;font-family:Jua,"Apple SD Gothic Neo",system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 10px) 18px 0;pointer-events:none;font-size:22px}
+#score{font-size:34px;color:var(--gold);text-shadow:0 2px 0 #0008}
+#combo{font-size:16px;opacity:.85;text-align:center}
+#lives{font-size:24px;color:var(--pink);letter-spacing:2px}
+#pause{pointer-events:auto;width:44px;height:44px;border-radius:50%;border:0;background:#ffffff1a;color:var(--ink);font:inherit;font-size:18px}
+.ov{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:#0d0b2ecc;text-align:center}
+.ov[hidden]{display:none}
+.card{max-width:340px}
+h1{font-size:48px;line-height:1.05;margin:0 0 10px;color:var(--gold);font-weight:400;text-shadow:0 4px 0 #6b3fa0}
+p{font-size:17px;line-height:1.5;margin:0 0 18px;opacity:.9}
+.big{font-size:56px;color:var(--gold);margin:4px 0}
+.btn{min-width:180px;min-height:56px;padding:0 28px;border:0;border-radius:28px;background:var(--gold);color:#2a1a00;font:inherit;font-size:22px;box-shadow:0 5px 0 #b88a00;cursor:pointer}
+.btn:active{transform:translateY(3px);box-shadow:0 2px 0 #b88a00}
+.btn:focus-visible,#pause:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.legend{display:flex;gap:14px;justify-content:center;margin:0 0 22px;font-size:15px;flex-wrap:wrap}
+@media(prefers-reduced-motion:reduce){.btn:active{transform:none}}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud">
+  <div id="lives">♥♥♥</div>
+  <div><div id="score">0</div><div id="combo"></div></div>
+  <button id="pause" aria-label="일시정지">II</button>
+</div>
+
+<div class="ov" id="start"><div class="card">
+  <h1>별똥별 줍기</h1>
+  <p>화면 아무 데나 손가락을 대고<br>좌우로 끌어서 별을 받아요.</p>
+  <div class="legend"><span>⭐ +1</span><span>🌟 +5</span><span>☄️ 피하기</span><span>♥ 회복</span></div>
+  <button class="btn" id="go">시작</button>
+  <p id="bestStart" style="margin-top:16px;font-size:15px"></p>
+</div></div>
+
+<div class="ov" id="paused" hidden><div class="card">
+  <h1>잠깐 쉬는 중</h1>
+  <button class="btn" id="resume">계속하기</button>
+</div></div>
+
+<div class="ov" id="over" hidden><div class="card">
+  <p>이번 점수</p>
+  <div class="big" id="final">0</div>
+  <p id="bestOver"></p>
+  <button class="btn" id="again">다시 하기</button>
+</div></div>
+
+<script>
+{
+const cv=document.getElementById('cv'),cx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,3);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cx.setTransform(DPR,0,0,DPR,0,0);bgStars=mkBg()}
+let bgStars=[];
+function mkBg(){return Array.from({length:Math.round(W*H/5000)},()=>({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.4+.3,t:Math.random()*6}))}
+
+let best=0;
+try{best=+localStorage.getItem('starcatch-best')||0}catch(e){}
+const hot=window.claude?.hot;
+hot?.snapshot(()=>({best}));
+hot?.ready?.(d=>{if(d&&d.best>best){best=d.best;showBest()}});
+function showBest(){$('bestStart').textContent=best?`최고 기록 ${best}`:''}
+showBest();
+
+// state
+let st='title',score,lives,combo,t,spawnT,items,parts,popups,shake,px,pvx,targetX,lastHit,flash;
+function reset(){score=0;lives=3;combo=0;t=0;spawnT=0;items=[];parts=[];popups=[];shake=0;px=W/2;pvx=0;targetX=W/2;lastHit=-9;flash=0;hud()}
+reset();
+
+function hud(){$('score').textContent=score;$('lives').textContent='♥'.repeat(lives)+'♡'.repeat(Math.max(0,3-lives));$('combo').textContent=combo>=3?`콤보 ×${mult()}`:''}
+const mult=()=>1+Math.floor(combo/5);
+
+// input: relative drag so the thumb doesn't hide the player
+let drag=null;
+cv.addEventListener('pointerdown',e=>{e.preventDefault();drag={x:e.clientX,base:targetX};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;targetX=Math.max(30,Math.min(W-30,drag.base+(e.clientX-drag.x)*1.25))});
+const up=()=>drag=null;
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+addEventListener('keydown',e=>{if(st!=='play')return;if(e.key==='ArrowLeft')targetX=Math.max(30,targetX-50);if(e.key==='ArrowRight')targetX=Math.min(W-30,targetX+50)});
+
+function spawn(){
+  const lvl=Math.min(t/60,1); // ramps over 60s
+  const r=Math.random();
+  let k='star';
+  if(r<.22+lvl*.2)k='rock';else if(r>.985)k='heart';else if(r>.93)k='big';
+  if(k==='heart'&&lives>=3)k='star';
+  const sz={star:16,big:24,rock:20,heart:16}[k];
+  items.push({k,x:sz+Math.random()*(W-sz*2),y:-30,r:sz,vy:(150+lvl*230)*(k==='big'?1.15:1)*(.85+Math.random()*.3),vx:k==='rock'?(Math.random()-.5)*60:0,rot:Math.random()*6,vr:(Math.random()-.5)*4});
+}
+function burst(x,y,col,n){for(let i=0;i<n;i++){const a=Math.random()*6.28,s=60+Math.random()*220;parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-60,life:.6+Math.random()*.4,col})}}
+function pop(x,y,txt,col){popups.push({x,y,txt,col,life:.9})}
+
+function update(dt){
+  t+=dt;
+  const interval=Math.max(.28,.85-t*.008);
+  spawnT-=dt;if(spawnT<=0){spawn();spawnT=interval*(.7+Math.random()*.6)}
+  const nx=px+(targetX-px)*Math.min(1,dt*18);pvx=(nx-px)/dt;px=nx;
+  const py=H-110;
+  for(const it of items){
+    it.y+=it.vy*dt;it.x+=it.vx*dt;it.rot+=it.vr*dt;
+    if(it.x<it.r||it.x>W-it.r)it.vx*=-1;
+    const dx=it.x-px,dy=it.y-(py+10);
+    if(!it.dead&&Math.abs(dx)<34+it.r*.6&&Math.abs(dy)<22+it.r*.5){
+      it.dead=1;
+      if(it.k==='rock'){
+        if(t-lastHit>.4){lives--;combo=0;lastHit=t;shake=reduce?0:14;flash=.35;burst(it.x,it.y,'#ff5c8a',22);pop(it.x,it.y-20,'아야!','#ff5c8a')}
+      }else if(it.k==='heart'){lives=Math.min(3,lives+1);burst(it.x,it.y,'#ff8fb0',16);pop(it.x,it.y-20,'+♥','#ff8fb0')}
+      else{combo++;const g=(it.k==='big'?5:1)*mult();score+=g;burst(it.x,it.y,it.k==='big'?'#fff3a6':'#ffd23f',it.k==='big'?26:12);pop(it.x,it.y-20,'+'+g,'#ffd23f')}
+      hud();
+    }else if(!it.dead&&it.y>H+30){it.dead=1;if(it.k!=='rock'&&it.k!=='heart'&&combo){combo=0;hud()}}
+  }
+  items=items.filter(i=>!i.dead);
+  for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=500*dt;p.life-=dt}
+  parts=parts.filter(p=>p.life>0);
+  for(const p of popups){p.y-=50*dt;p.life-=dt}
+  popups=popups.filter(p=>p.life>0);
+  shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt);
+  if(lives<=0)end();
+}
+
+// drawing
+function starPath(x,y,R,r,n,rot){cx.beginPath();for(let i=0;i<n*2;i++){const a=rot+i*Math.PI/n,rr=i%2?r:R;cx.lineTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr)}cx.closePath()}
+function drawBg(time){
+  const g=cx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0d0b2e');g.addColorStop(.7,'#2b1a5e');g.addColorStop(1,'#5a2f7a');
+  cx.fillStyle=g;cx.fillRect(0,0,W,H);
+  for(const s of bgStars){cx.globalAlpha=.4+.4*Math.sin(time*1.5+s.t);cx.fillStyle='#fff';cx.fillRect(s.x,s.y,s.r,s.r)}
+  cx.globalAlpha=1;
+  // moon
+  cx.fillStyle='#fff6dc22';cx.beginPath();cx.arc(W*.82,H*.16,46,0,7);cx.fill();
+  cx.fillStyle='#fff6dc';cx.beginPath();cx.arc(W*.82,H*.16,30,0,7);cx.fill();
+  cx.fillStyle='#2b1a5e';cx.beginPath();cx.arc(W*.82+12,H*.16-8,26,0,7);cx.fill();
+  // hills
+  cx.fillStyle='#1a1240';cx.beginPath();cx.moveTo(0,H);
+  for(let x=0;x<=W;x+=20)cx.lineTo(x,H-40-Math.sin(x*.012)*18-Math.sin(x*.031)*8);
+  cx.lineTo(W,H);cx.fill();
+}
+function drawItem(it){
+  cx.save();cx.translate(it.x,it.y);
+  if(it.k==='star'||it.k==='big'){
+    cx.strokeStyle=it.k==='big'?'#fff3a666':'#ffd23f55';cx.lineWidth=it.r*.7;cx.lineCap='round';
+    cx.beginPath();cx.moveTo(0,0);cx.lineTo(0,-it.r*3);cx.stroke();
+    cx.rotate(it.rot);
+    cx.shadowColor='#ffd23f';cx.shadowBlur=it.k==='big'?24:12;
+    cx.fillStyle=it.k==='big'?'#fff3a6':'#ffd23f';starPath(0,0,it.r,it.r*.45,5,-Math.PI/2);cx.fill();
+    cx.shadowBlur=0;cx.fillStyle='#3a2600';cx.fillRect(-it.r*.28,-it.r*.12,2.5,3.5);cx.fillRect(it.r*.18,-it.r*.12,2.5,3.5);
+  }else if(it.k==='rock'){
+    cx.strokeStyle='#ff5c8a44';cx.lineWidth=it.r;cx.lineCap='round';cx.beginPath();cx.moveTo(0,0);cx.lineTo(-it.vx*.15,-it.r*3);cx.stroke();
+    cx.rotate(it.rot);cx.fillStyle='#4a3a5c';cx.beginPath();
+    for(let i=0;i<8;i++){const a=i/8*6.28,rr=it.r*(i%2?.78:1);cx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr)}
+    cx.closePath();cx.fill();cx.fillStyle='#2e2340';cx.beginPath();cx.arc(-4,-3,4,0,7);cx.arc(6,5,3,0,7);cx.fill();
+    cx.strokeStyle='#ff5c8a';cx.lineWidth=2;cx.stroke();
+  }else{
+    cx.fillStyle='#ff8fb0';cx.shadowColor='#ff5c8a';cx.shadowBlur=14;cx.beginPath();
+    cx.moveTo(0,it.r*.9);cx.bezierCurveTo(-it.r*1.6,-it.r*.2,-it.r*.6,-it.r*1.3,0,-it.r*.4);
+    cx.bezierCurveTo(it.r*.6,-it.r*1.3,it.r*1.6,-it.r*.2,0,it.r*.9);cx.fill();
+  }
+  cx.restore();
+}
+function drawPlayer(time){
+  const py=H-110,tilt=Math.max(-.35,Math.min(.35,pvx/1800)),hurt=t-lastHit<.6;
+  cx.save();cx.translate(px,py+Math.sin(time*6)*2);cx.rotate(tilt);
+  if(hurt&&Math.floor(time*20)%2)cx.globalAlpha=.4;
+  // body
+  cx.fillStyle='#fff6dc';cx.beginPath();cx.ellipse(0,0,26,24,0,0,7);cx.fill();
+  cx.beginPath();cx.moveTo(-20,-12);cx.lineTo(-16,-32);cx.lineTo(-6,-20);cx.fill();
+  cx.beginPath();cx.moveTo(20,-12);cx.lineTo(16,-32);cx.lineTo(6,-20);cx.fill();
+  cx.fillStyle='#ff8fb0';cx.beginPath();cx.ellipse(-13,4,5,3,0,0,7);cx.ellipse(13,4,5,3,0,0,7);cx.fill();
+  cx.fillStyle='#2a1a3e';
+  if(hurt){cx.font='16px sans-serif';cx.textAlign='center';cx.fillText('><',0,0)}
+  else{cx.beginPath();cx.arc(-8,-3,3,0,7);cx.arc(8,-3,3,0,7);cx.fill()}
+  // basket
+  cx.translate(0,24);cx.fillStyle='#c9803c';cx.beginPath();cx.moveTo(-34,-6);cx.lineTo(34,-6);cx.lineTo(26,16);cx.lineTo(-26,16);cx.closePath();cx.fill();
+  cx.strokeStyle='#8a4f1e';cx.lineWidth=2;for(let i=-24;i<=24;i+=12){cx.beginPath();cx.moveTo(i,-6);cx.lineTo(i*.78,16);cx.stroke()}
+  cx.fillStyle='#e8a45c';cx.fillRect(-36,-10,72,6);
+  cx.restore();
+}
+function draw(time){
+  cx.save();
+  if(shake)cx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  drawBg(time);
+  items.forEach(drawItem);
+  if(st!=='title')drawPlayer(time);
+  for(const p of parts){cx.globalAlpha=Math.max(0,p.life);cx.fillStyle=p.col;cx.fillRect(p.x-2,p.y-2,4,4)}
+  cx.globalAlpha=1;cx.textAlign='center';cx.font='22px Jua, sans-serif';
+  for(const p of popups){cx.globalAlpha=Math.min(1,p.life*2);cx.fillStyle=p.col;cx.fillText(p.txt,p.x,p.y)}
+  cx.globalAlpha=1;
+  if(flash){cx.fillStyle=`rgba(255,60,110,${flash*.5})`;cx.fillRect(0,0,W,H)}
+  cx.restore();
+}
+
+let last=0;
+function loop(now){
+  const time=now/1000,dt=Math.min(.05,time-(last||time));last=time;
+  if(st==='play')update(dt);
+  else if(st==='title'){spawnT-=dt;if(spawnT<=0){spawn();items[items.length-1].k=Math.random()<.8?'star':'big';spawnT=.5}for(const it of items)it.y+=it.vy*dt*.5;items=items.filter(i=>i.y<H+30)}
+  draw(time);requestAnimationFrame(loop);
+}
+
+function begin(){reset();st='play';$('start').hidden=$('over').hidden=$('paused').hidden=true}
+function end(){
+  st='over';
+  if(score>best){best=score;try{localStorage.setItem('starcatch-best',best)}catch(e){}}
+  $('final').textContent=score;
+  $('bestOver').textContent=score>=best&&score>0?'새 최고 기록!':`최고 기록 ${best}`;
+  showBest();
+  setTimeout(()=>$('over').hidden=false,500);
+}
+function pause(){if(st!=='play')return;st='paused';$('paused').hidden=false}
+function resume(){st='play';$('paused').hidden=true;last=0}
+
+$('go').onclick=begin;$('again').onclick=begin;
+$('pause').onclick=pause;$('resume').onclick=resume;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+addEventListener('resize',resize);
+resize();reset();requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
